@@ -81,7 +81,7 @@ def update_recipe(
     relative_config: str,
 ) -> str:
     """Replace one existing dependency list using YAML source marks."""
-    root = yaml.compose(contents)
+    root = yaml.compose(contents, Loader=yaml.SafeLoader)
     if root is None:
         raise ValueError("The recipe must contain a YAML mapping.")
     key, sequence = _target(root, extras)
@@ -95,7 +95,7 @@ def update_recipe(
     # key. Use the last actual token to keep those surrounding bytes intact.
     tokens = [
         t
-        for t in yaml.scan(contents)
+        for t in yaml.scan(contents, Loader=yaml.SafeLoader)
         if sequence.start_mark.index <= t.start_mark.index < sequence.end_mark.index
         and t.end_mark.index > t.start_mark.index
     ]
