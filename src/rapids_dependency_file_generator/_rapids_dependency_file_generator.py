@@ -265,7 +265,12 @@ def get_filename(file_type: _config.Output, file_key: str, matrix_combo: dict[st
         file_ext = ".txt"
         file_type_prefix = "constraints"
     elif file_type == _config.Output.CONDA_RECIPE_V1:
-        return "recipe.yaml"
+        file_ext = ".yaml"
+        # Unlike for files like requirements.txt or conda environment YAML files, which
+        # may be named with additional prefixes (e.g. all_cuda_*) recipe.yaml files
+        # need to have that exact name and are never prefixed.
+        file_name_prefix = "recipe"
+        suffix = ""
     elif file_type == _config.Output.PYPROJECT:
         file_ext = ".toml"
         # Unlike for files like requirements.txt or conda environment YAML files, which
