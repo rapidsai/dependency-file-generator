@@ -112,21 +112,15 @@ def update_recipe(
     line_end = contents.find("\n", colon)
     if line_end == -1:
         line_end = len(contents)
-    metadata_tokens = [
-        t
-        for t in tokens
-        if isinstance(t, (yaml.tokens.AnchorToken, yaml.tokens.TagToken))
-        and t.start_mark.index == sequence.start_mark.index
-    ]
-    metadata_end = metadata_tokens[-1].end_mark.index if metadata_tokens else sequence.start_mark.index
-    value_prefix = " " + contents[sequence.start_mark.index : metadata_end] if metadata_tokens else ""
     list_line_start = contents.rfind("\n", 0, sequence.start_mark.index) + 1
     preceding = contents[line_end + 1 : list_line_start]
     if sequence.flow_style and sequence.start_mark.line == key.end_mark.line:
         prefix = contents[sequence.end_mark.index : line_end].rstrip("\r")
     else:
-        prefix_start = metadata_end if metadata_tokens else colon + 1
-        prefix = contents[prefix_start:line_end].rstrip("\r")
+        # Retain only the key's inline comment, replacing the entire old value.
+        key_line = contents[colon + 1 : line_end].rstrip("\r")
+        value, separator, comment = key_line.partition("#")
+        prefix = value[len(value.rstrip()) :] + separator + comment if separator else ""
         if sequence.flow_style:
             value_line_end = contents.find("\n", sequence.end_mark.index)
             if value_line_end == -1:
@@ -178,9 +172,9 @@ def update_recipe(
         rendered = yaml.dump(list(dependencies), Dumper=_RecipeDumper, sort_keys=False, width=float("inf"))
         rendered = "".join(indent + line if line.strip() else line for line in rendered.splitlines(keepends=True))
         rendered = rendered.replace("\n", newline)
-        replacement = value_prefix + prefix + newline + preceding + rendered
+        replacement = prefix + newline + preceding + rendered
     else:
-        replacement = value_prefix + " []" + prefix + newline + preceding
+        replacement = " []" + prefix + newline + preceding
     # A file without a final newline keeps that property.
     if end == len(contents) and not contents.endswith("\n"):
         replacement = replacement.rstrip("\n")

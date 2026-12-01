@@ -372,14 +372,26 @@ def test_no_final_newline(packages):
     assert update_recipe(result, packages, extras, "dependencies.yaml") == result
 
 
-@pytest.mark.parametrize("initial", ["&deps []", "&deps\n    - old"])
+@pytest.mark.parametrize(
+    "initial",
+    [
+        "&deps []",
+        "&deps\n    - old",
+        "!!seq []",
+        "!!seq\n    - old",
+        "!!seq &deps []",
+        "!!seq &deps\n    - old",
+    ],
+)
 @pytest.mark.parametrize("packages", [[], ["new"]])
-def test_preserve_anchors(initial, packages):
-    text = f"requirements:\n  build: {initial}\n  host: *deps\n"
+def test_replace_entire_list_value(initial, packages):
+    text = f"requirements:\n  build: {initial}\n  run: []\n"
     extras = _config.FileExtras(output_type="requirements", requirements_type="build")
     result = update_recipe(text, packages, extras, "dependencies.yaml")
-    assert result.endswith("  host: *deps\n")
-    assert yaml.safe_load(result)["requirements"] == {"build": packages, "host": packages}
+    assert "&deps" not in result
+    assert "!!seq" not in result
+    assert result.endswith("  run: []\n")
+    assert yaml.safe_load(result)["requirements"] == {"build": packages, "run": []}
     assert update_recipe(result, packages, extras, "dependencies.yaml") == result
 
 
