@@ -10,25 +10,24 @@ from ._config import FileExtras
 from ._constants import cli_name
 
 
-def _member(node: Node, key: str) -> tuple[ScalarNode, Node]:
+def _member(node: Node, key: str) -> tuple[int, ScalarNode, Node]:
     if not isinstance(node, MappingNode):
         raise ValueError(f"Recipe path component '{key}' must be inside a mapping.")
-    matches = [(k, v) for k, v in node.value if isinstance(k, ScalarNode) and k.value == key]
+    matches = [(i, k, v) for i, (k, v) in enumerate(node.value) if isinstance(k, ScalarNode) and k.value == key]
     if len(matches) != 1:
         raise ValueError(f"Recipe path component '{key}' must exist exactly once.")
     return matches[0]
 
 
-def _target(root: Node, extras: FileExtras) -> tuple[ScalarNode, SequenceNode]:
+def _target(root: Node, extras: FileExtras) -> tuple[MappingNode, int, ScalarNode, SequenceNode]:
     node = root
     if extras.output_type in {"package", "staging"}:
         kind = extras.output_type
         name = extras.package_name if kind == "package" else extras.staging_name
-        outputs = _member(root, "outputs")[1]
+        outputs = _member(root, "outputs")[2]
         matches = []
         if isinstance(outputs, SequenceNode):
             for output in outputs.value:
-                # Conditional outputs are deliberately not traversed.
                 if not isinstance(output, MappingNode):
                     continue
                 names = [v for k, v in output.value if k.value == kind]
@@ -48,22 +47,22 @@ def _target(root: Node, extras: FileExtras) -> tuple[ScalarNode, SequenceNode]:
     if extras.test_index is not None:
         if extras.output_type == "staging" or extras.requirements_type not in {"build", "run"}:
             raise ValueError("Recipe test requirements must be build or run and cannot target staging outputs.")
-        tests = _member(node, "tests")[1]
+        _, _, tests = _member(node, "tests")
         if not isinstance(tests, SequenceNode) or extras.test_index < 0 or extras.test_index >= len(tests.value):
             raise ValueError(f"Recipe test_index {extras.test_index} does not reference an existing test.")
         node = tests.value[extras.test_index]
 
-    node = _member(node, "requirements")[1]
+    _, _, node = _member(node, "requirements")
     if not extras.requirements_type:
         raise ValueError("Recipe 'requirements_type' must be specified.")
     for component in extras.requirements_type.split("."):
         parent = node
-        key, node = _member(parent, component)
-    if isinstance(parent, MappingNode) and parent.flow_style:
+        field_index, key, node = _member(parent, component)
+    if not isinstance(parent, MappingNode) or parent.flow_style:
         raise ValueError("The recipe dependency list must belong to a block-style mapping.")
     if not isinstance(node, SequenceNode) or (node.flow_style and node.value):
         raise ValueError("The recipe dependency list must be a block list or an empty inline list ([]).")
-    return key, node
+    return parent, field_index, key, node
 
 
 class _RecipeDumper(yaml.SafeDumper):
@@ -84,97 +83,34 @@ def update_recipe(
     root = yaml.compose(contents, Loader=yaml.SafeLoader)
     if root is None:
         raise ValueError("The recipe must contain a YAML mapping.")
-    key, sequence = _target(root, extras)
+    parent, field_index, key, sequence = _target(root, extras)
     colon = key.end_mark.index
     while contents[colon : colon + 1] in {" ", "\t"}:
         colon += 1
     if contents[colon : colon + 1] != ":" or sequence.start_mark.index <= colon:
         raise ValueError("Recipe dependency lists cannot be aliases or use explicit mapping keys.")
 
-    # Block end marks can include the indentation and comments preceding the next
-    # key. Use the last actual token to keep those surrounding bytes intact.
-    tokens = [
-        t
-        for t in yaml.scan(contents, Loader=yaml.SafeLoader)
-        if sequence.start_mark.index <= t.start_mark.index < sequence.end_mark.index
-        and t.end_mark.index > t.start_mark.index
-    ]
-    if not tokens:
-        raise ValueError("Cannot locate the recipe dependency list in the source.")
-    last = tokens[-1].end_mark
-    end = last.index if last.column == 0 else contents.find("\n", last.index)
-    if end == -1:
-        end = len(contents)
-    elif last.column != 0:
-        end += 1
+    # Replace the whole field value through the line before its next sibling.
+    # For the last field, the mapping's end marks the next enclosing structure
+    # (which may be another sequence item, a document marker, or EOF).
+    if field_index + 1 < len(parent.value):
+        end_mark = parent.value[field_index + 1][0].start_mark
+    else:
+        end_mark = parent.end_mark
+    end = len(contents) if end_mark.index == len(contents) else contents.rfind("\n", 0, end_mark.index) + 1
 
     newline = "\r\n" if "\r\n" in contents else "\n"
-    line_end = contents.find("\n", colon)
-    if line_end == -1:
-        line_end = len(contents)
-    list_line_start = contents.rfind("\n", 0, sequence.start_mark.index) + 1
-    preceding = contents[line_end + 1 : list_line_start]
-    if sequence.flow_style and sequence.start_mark.line == key.end_mark.line:
-        prefix = contents[sequence.end_mark.index : line_end].rstrip("\r")
-    else:
-        # Retain only the key's inline comment, replacing the entire old value.
-        key_line = contents[colon + 1 : line_end].rstrip("\r")
-        value, separator, comment = key_line.partition("#")
-        prefix = value[len(value.rstrip()) :] + separator + comment if separator else ""
-        if sequence.flow_style:
-            value_line_end = contents.find("\n", sequence.end_mark.index)
-            if value_line_end == -1:
-                value_line_end = len(contents)
-            value_comment = contents[sequence.end_mark.index : value_line_end].strip()
-            if value_comment:
-                preceding += " " * (key.start_mark.column + 2) + value_comment + newline
-
-    marker = f"This list was generated by `{cli_name}`."
-    # Indented comments after the last entry still belong to the replaced
-    # list. Stop at a dedented comment or any following YAML content, and leave
-    # trailing blank lines in place as separators for the next section.
-    trailing = ""
-    pending_blanks = ""
-    for line in contents[end:].splitlines(keepends=True):
-        if not line.strip():
-            pending_blanks += line
-        elif line.lstrip().startswith("#") and len(line) - len(line.lstrip()) > key.start_mark.column:
-            trailing += pending_blanks + line
-            pending_blanks = ""
-        else:
-            break
-    preceding += trailing
-    end += len(trailing)
-
-    # Keep only generation notices from the old list's leading and trailing
-    # comments. This also handles notices following an empty inline list.
-    preceding = "".join(
-        line for line in preceding.splitlines(keepends=True) if line.lstrip().startswith("#") and marker in line
-    )
-
-    # Also recognize a generation comment immediately above the containing key.
-    above = []
-    key_line_start = contents.rfind("\n", 0, key.start_mark.index) + 1
-    for line in reversed(contents[:key_line_start].splitlines()):
-        if line.lstrip().startswith("#"):
-            above.append(line)
-        else:
-            break
     notice = f"This list was generated by `{cli_name}`. To make changes, edit {relative_config} and run `{cli_name}`."
+    prefix = "  # " + notice
     indent = " " * (key.start_mark.column + 2)
-    if marker not in prefix + preceding + "\n".join(above):
-        if prefix.strip():
-            prefix += " " + notice
-        else:
-            prefix = "  # " + notice
 
     if dependencies:
         rendered = yaml.dump(list(dependencies), Dumper=_RecipeDumper, sort_keys=False, width=float("inf"))
         rendered = "".join(indent + line if line.strip() else line for line in rendered.splitlines(keepends=True))
         rendered = rendered.replace("\n", newline)
-        replacement = prefix + newline + preceding + rendered
+        replacement = prefix + newline + rendered
     else:
-        replacement = " []" + prefix + newline + preceding
+        replacement = " []" + prefix + newline
     # A file without a final newline keeps that property.
     if end == len(contents) and not contents.endswith("\n"):
         replacement = replacement.rstrip("\n")

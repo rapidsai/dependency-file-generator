@@ -111,7 +111,10 @@ Currently the supported extras by file type are:
 #### Rattler recipes (`conda-recipe-v1`)
 
 Use `conda-recipe-v1` to replace a dependency list in an existing Rattler v1
-`recipe.yaml`. Other recipe contents, including comments and formatting, are
+`recipe.yaml`. Replacement runs from just after the selected field's colon to
+the beginning of its next sibling field's line, or the end of its containing
+mapping for the last field. Comments in that span are discarded, and the
+generation notice is regenerated. Recipe contents outside that span are
 preserved. For example:
 
 ```yaml
