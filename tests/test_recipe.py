@@ -165,12 +165,12 @@ def test_recipe_targets(tmp_path, extras, path):
     config = recipe_config(tmp_path, ["dependency"], extras)
     generate(config, tmp_path)
     actual = yaml.safe_load(recipe.read_text())
-    original = yaml.safe_load(RECIPE)
-    expected = original
+    expected = yaml.safe_load(RECIPE)
+    target = expected
     for component in path[:-1]:
-        expected = expected[component]
-    expected[path[-1]] = ["dependency"]
-    assert actual == original
+        target = target[component]
+    target[path[-1]] = ["dependency"]
+    assert actual == expected
     once = recipe.read_text()
     generate(config, tmp_path)
     assert recipe.read_text() == once
