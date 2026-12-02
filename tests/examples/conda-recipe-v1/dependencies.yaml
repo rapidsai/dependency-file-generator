@@ -1,0 +1,71 @@
+files:
+  conda_requirements_build:
+    output: conda-recipe-v1
+    recipe_dir: output/actual/root
+    extras:
+      output_type: requirements
+      requirements_type: build
+    includes:
+      - recipe_build
+  conda_requirements_test_0_run:
+    output: conda-recipe-v1
+    recipe_dir: output/actual/root
+    extras:
+      output_type: requirements
+      test_index: 0
+      requirements_type: run
+    includes:
+      - depends_on_gtest
+  conda_staging_libcudf_host:
+    output: conda-recipe-v1
+    recipe_dir: output/actual/outputs
+    extras:
+      output_type: staging
+      staging_name: libcudf
+      requirements_type: host
+    includes:
+      - cuda_version_host
+  conda_package_libcudf_run:
+    output: conda-recipe-v1
+    recipe_dir: output/actual/outputs
+    extras:
+      output_type: package
+      package_name: libcudf
+      requirements_type: run
+    includes:
+      - cuda_version_run
+  conda_package_libcudf_test_0_run:
+    output: conda-recipe-v1
+    recipe_dir: output/actual/outputs
+    extras:
+      output_type: package
+      package_name: libcudf
+      test_index: 0
+      requirements_type: run
+    includes:
+      - depends_on_gtest
+
+dependencies:
+  recipe_build:
+    common:
+      - output_types: conda-recipe-v1
+        packages:
+          - ${{ compiler("c") }}
+  cuda_version_host:
+    common:
+      - output_types: conda-recipe-v1
+        packages:
+          - if: cuda
+            then: cuda-version=${{ cuda_version }}
+  cuda_version_run:
+    common:
+      - output_types: conda-recipe-v1
+        packages:
+          - if: cuda
+            then:
+              - ${{ pin_compatible("cuda-version", upper_bound="x", lower_bound="x") }}
+  depends_on_gtest:
+    common:
+      - output_types: conda-recipe-v1
+        packages:
+          - gtest

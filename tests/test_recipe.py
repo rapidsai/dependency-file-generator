@@ -61,7 +61,7 @@ def test_preserve_and_repeat(tmp_path, initial, packages):
     generate(config, tmp_path)
     actual = recipe.read_text()
     assert actual.startswith(prefix)
-    assert actual.endswith(suffix[suffix.index("  run:") :])
+    assert actual.endswith(suffix)
     assert yaml.safe_load(actual)["requirements"]["build"] == sorted(set(packages))
     assert actual.count("This list was generated") == 1
     assert "edit ../dependencies.yaml" in actual
@@ -364,15 +364,16 @@ def test_replace_entire_list_value(initial, packages):
 @pytest.mark.parametrize("newline", ["\n", "\r\n"])
 @pytest.mark.parametrize("initial", [" []", "\n    - old", "\n    - if: unix\n      then: old"])
 @pytest.mark.parametrize("suffix", ["", "  run: []\n", "about:\n  summary: unchanged\n"])
-def test_replace_whole_field(packages, newline, initial, suffix):
+def test_replace_through_list_end(packages, newline, initial, suffix):
     prefix = "# Keep content before the field.\nrequirements:\n  build:"
     comments = " # Old inline comment.\n    # Old list comment.\n\n  # Old comment before the next field.\n"
     text = (prefix + initial + comments + suffix).replace("\n", newline)
     extras = _config.FileExtras(output_type="requirements", requirements_type="build")
     result = update_recipe(text, packages, extras, "dependencies.yaml")
     assert result.startswith(prefix.replace("\n", newline))
-    assert "Old" not in result
-    assert result.endswith(suffix.replace("\n", newline))
+    assert "Old inline comment." not in result
+    after_list = comments[comments.index("\n") + 1 :] + suffix
+    assert result.endswith(after_list.replace("\n", newline))
     assert result.count("This list was generated") == 1
     assert yaml.safe_load(result)["requirements"]["build"] == packages
     assert update_recipe(result, packages, extras, "dependencies.yaml") == result
@@ -395,8 +396,7 @@ def test_last_field_before_next_output(packages):
     )
     extras = _config.FileExtras(output_type="package", package_name="first", requirements_type="run")
     result = update_recipe(text, packages, extras, "dependencies.yaml")
-    assert "Old" not in result
-    assert result.endswith(suffix)
+    assert result.endswith("        # Old list comment.\n  # Old comment before the next output.\n" + suffix)
     assert yaml.safe_load(result)["outputs"][0]["requirements"]["run"] == packages
     assert update_recipe(result, packages, extras, "dependencies.yaml") == result
 
@@ -406,7 +406,6 @@ def test_last_field_before_document_end(suffix):
     text = "requirements:\n  build: []\n# Old trailing comment.\n" + suffix
     extras = _config.FileExtras(output_type="requirements", requirements_type="build")
     result = update_recipe(text, ["new"], extras, "dependencies.yaml")
-    assert "Old" not in result
-    assert result.endswith(suffix)
+    assert result.endswith("# Old trailing comment.\n" + suffix)
     assert yaml.safe_load(result)["requirements"]["build"] == ["new"]
     assert update_recipe(result, ["new"], extras, "dependencies.yaml") == result
