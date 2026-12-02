@@ -218,6 +218,7 @@ def _parse_requirement(
     if isinstance(requirement, str):
         return requirement
 
+    assert isinstance(requirement, dict)
     if "if" in requirement:
         return requirement
 
