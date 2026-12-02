@@ -1,5 +1,5 @@
 files:
-  conda_requirements_build:
+  recipe_root_requirements_build:
     output: conda-recipe-v1
     recipe_dir: output/actual/root
     extras:
@@ -7,7 +7,7 @@ files:
       requirements_type: build
     includes:
       - recipe_build
-  conda_requirements_test_0_run:
+  recipe_root_requirements_test_0_run:
     output: conda-recipe-v1
     recipe_dir: output/actual/root
     extras:
@@ -16,7 +16,7 @@ files:
       requirements_type: run
     includes:
       - depends_on_gtest
-  conda_staging_libcudf_host:
+  recipe_outputs_staging_libcudf_host:
     output: conda-recipe-v1
     recipe_dir: output/actual/outputs
     extras:
@@ -25,7 +25,7 @@ files:
       requirements_type: host
     includes:
       - cuda_version_host
-  conda_package_libcudf_run:
+  recipe_outputs_package_libcudf_run:
     output: conda-recipe-v1
     recipe_dir: output/actual/outputs
     extras:
@@ -34,7 +34,7 @@ files:
       requirements_type: run
     includes:
       - cuda_version_run
-  conda_package_libcudf_test_0_run:
+  recipe_outputs_package_libcudf_test_0_run:
     output: conda-recipe-v1
     recipe_dir: output/actual/outputs
     extras:
