@@ -20,4 +20,4 @@ plugins:
         - src/rapids_dependency_file_generator/_version.py
         - src/rapids_dependency_file_generator/schema.json
         - package.json
-        - recipe/meta.yaml
+        - recipe/recipe.yaml

@@ -19,11 +19,11 @@ fi
 sed -i "/__version__/ s/\".*\"/\"${RELEASE_VERSION}\"/" src/rapids_dependency_file_generator/_version.py
 sed -i "/\$id/ s|/v[^/]*/|/v${RELEASE_VERSION}/|" src/rapids_dependency_file_generator/schema.json
 sed -i "/\"version\":/ s|: \".*\"|: \"${RELEASE_VERSION}\"|" package.json
-sed -i "/version:/ s|: .*|: ${RELEASE_VERSION}|" recipe/meta.yaml
+sed -i "/version:/ s|: .*|: ${RELEASE_VERSION}|" recipe/recipe.yaml
 
 
 cat \
   src/rapids_dependency_file_generator/_version.py \
   src/rapids_dependency_file_generator/schema.json \
   package.json \
-  recipe/meta.yaml
+  recipe/recipe.yaml
