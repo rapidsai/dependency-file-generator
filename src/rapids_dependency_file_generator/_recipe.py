@@ -1,0 +1,130 @@
+"""Modify dependency lists in Rattler recipes while preserving surrounding text."""
+
+import os
+import typing
+
+import yaml
+from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
+
+from ._config import FileExtras
+from ._constants import cli_name
+
+
+def _member(node: Node, key: str) -> tuple[int, ScalarNode, Node]:
+    if not isinstance(node, MappingNode):
+        raise ValueError(f"Recipe path component '{key}' must be inside a mapping.")
+    matches = [(i, k, v) for i, (k, v) in enumerate(node.value) if isinstance(k, ScalarNode) and k.value == key]
+    if len(matches) != 1:
+        raise ValueError(f"Recipe path component '{key}' must exist exactly once.")
+    return matches[0]
+
+
+def _target(root: Node, extras: FileExtras) -> tuple[MappingNode, int, ScalarNode, SequenceNode]:
+    node = root
+    if extras.output_type in {"package", "staging"}:
+        kind = extras.output_type
+        name = extras.package_name if kind == "package" else extras.staging_name
+        outputs = _member(root, "outputs")[2]
+        matches = []
+        if isinstance(outputs, SequenceNode):
+            for output in outputs.value:
+                if not isinstance(output, MappingNode):
+                    continue
+                names = [v for k, v in output.value if k.value == kind]
+                for section in names:
+                    if isinstance(section, MappingNode):
+                        if any(
+                            k.value == "name" and isinstance(v, ScalarNode) and v.value == name
+                            for k, v in section.value
+                        ):
+                            matches.append(output)
+        if len(matches) != 1:
+            raise ValueError(f"Recipe {kind} name '{name}' must match exactly one output.")
+        node = matches[0]
+    elif extras.output_type != "requirements":
+        raise ValueError("Recipe 'output_type' must be requirements, package, or staging.")
+
+    if extras.test_index is not None:
+        if extras.output_type == "staging" or extras.requirements_type not in {"build", "run"}:
+            raise ValueError("Recipe test requirements must be build or run and cannot target staging outputs.")
+        _, _, tests = _member(node, "tests")
+        if not isinstance(tests, SequenceNode) or extras.test_index < 0 or extras.test_index >= len(tests.value):
+            raise ValueError(f"Recipe test_index {extras.test_index} does not reference an existing test.")
+        node = tests.value[extras.test_index]
+
+    _, _, node = _member(node, "requirements")
+    if not extras.requirements_type:
+        raise ValueError("Recipe 'requirements_type' must be specified.")
+    for component in extras.requirements_type.split("."):
+        parent = node
+        field_index, key, node = _member(parent, component)
+    if not isinstance(parent, MappingNode) or parent.flow_style:
+        raise ValueError("The recipe dependency list must belong to a block-style mapping.")
+    if not isinstance(node, SequenceNode) or (node.flow_style and node.value):
+        raise ValueError("The recipe dependency list must be a block list or an empty inline list ([]).")
+    return parent, field_index, key, node
+
+
+class _RecipeDumper(yaml.SafeDumper):
+    def ignore_aliases(self, data):
+        return True
+
+    def increase_indent(self, flow=False, indentless=False):
+        return super().increase_indent(flow, False)
+
+
+def update_recipe(
+    contents: str,
+    dependencies: typing.Sequence[typing.Union[str, dict[str, typing.Any]]],
+    extras: FileExtras,
+    relative_config: str,
+) -> str:
+    """Replace one existing dependency list using YAML source marks."""
+    root = yaml.compose(contents, Loader=yaml.SafeLoader)
+    if root is None:
+        raise ValueError("The recipe must contain a YAML mapping.")
+    _, _, key, sequence = _target(root, extras)
+    colon = key.end_mark.index
+    while contents[colon : colon + 1] in {" ", "\t"}:
+        colon += 1
+    if contents[colon : colon + 1] != ":" or sequence.start_mark.index <= colon:
+        raise ValueError("Recipe dependency lists cannot be aliases or use explicit mapping keys.")
+
+    # Block-list end marks include trailing whitespace and comments. Find the
+    # last content token within the list, then replace through its line ending
+    # so the old inline generation comment is replaced as well.
+    last_token = next(
+        token
+        for token in reversed(list(yaml.scan(contents, Loader=yaml.SafeLoader)))
+        if sequence.start_mark.index <= token.start_mark.index < sequence.end_mark.index
+        and token.end_mark.index > token.start_mark.index
+    )
+    end_mark = last_token.end_mark
+    if end_mark.column == 0:
+        end = end_mark.index
+    else:
+        line_end = contents.find("\n", end_mark.index)
+        end = len(contents) if line_end == -1 else line_end + 1
+
+    newline = "\r\n" if "\r\n" in contents else "\n"
+    notice = f"This list was generated by `{cli_name}`. To make changes, edit {relative_config} and run `{cli_name}`."
+    prefix = "  # " + notice
+    indent = " " * (key.start_mark.column + 2)
+
+    if dependencies:
+        rendered = yaml.dump(list(dependencies), Dumper=_RecipeDumper, sort_keys=False, width=float("inf"))
+        rendered = "".join(indent + line if line.strip() else line for line in rendered.splitlines(keepends=True))
+        rendered = rendered.replace("\n", newline)
+        replacement = prefix + newline + rendered
+    else:
+        replacement = " []" + prefix + newline
+    # A file without a final newline keeps that property.
+    if end == len(contents) and not contents.endswith("\n"):
+        replacement = replacement.rstrip("\n")
+    return contents[: colon + 1] + replacement + contents[end:]
+
+
+def read_recipe(output_dir: os.PathLike, file_name: str) -> str:
+    """Read an existing recipe without normalizing its line endings."""
+    with open(os.path.join(output_dir, file_name), newline="") as f:
+        return f.read()

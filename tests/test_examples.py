@@ -59,10 +59,10 @@ def test_examples(example_dir):
     actual_dir = example_dir.joinpath("output", "actual")
     dep_file_path = example_dir.joinpath("dependencies.yaml")
 
-    # Copy pyproject.toml files from expected to actual since they are modified in place
+    # Copy pyproject.toml and recipe.yaml files from expected to actual since they are modified in place
     for dirpath, _, filenames in os.walk(expected_dir):
         for filename in filenames:
-            if filename == "pyproject.toml":
+            if filename in {"pyproject.toml", "recipe.yaml"}:
                 full_path = pathlib.Path(dirpath) / filename
                 relative_path = full_path.relative_to(expected_dir)
                 new_path = actual_dir / relative_path
