@@ -10,7 +10,7 @@ permissions: {}
 jobs:
   build-test:
     uses: $/.github/workflows/build-test.yaml
-  check-release-environment:
+  check-release:
     runs-on: ubuntu-latest
     container: condaforge/miniforge3:26.9.4-2
     defaults:
