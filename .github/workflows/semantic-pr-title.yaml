@@ -1,13 +1,10 @@
 name: pr-title
 
-# `zizmor` always flags these triggers because they are easy to use
-# incorrectly. This usage doesn't execute any PR specific code, it
-# only confirms that the PR title conforms to conventional commits
-# and so can be run from a forked PR.
-on: # zizmor: ignore[dangerous-triggers]
-  pull_request_target:
+on:
+  pull_request:
     types:
       - opened
+      - reopened
       - edited
       - synchronize
 
@@ -21,6 +18,6 @@ jobs:
   semantic-pr-title:
     runs-on: ubuntu-latest
     steps:
-      - uses: amannn/action-semantic-pull-request@2252a14e810aa9b85c2d560bd7070c802206ecf6 # v6.1.2
+      - uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5 # v6.1.4
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
