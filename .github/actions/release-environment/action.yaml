@@ -1,4 +1,4 @@
-name: Install Release Tools
+name: Install and Check Release Environment
 
 runs:
   using: composite
