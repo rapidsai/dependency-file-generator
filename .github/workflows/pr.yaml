@@ -23,3 +23,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: $/.github/actions/release-environment
+      - uses: $/.github/actions/semantic-release
+        id: check-release
+        with:
+          GITHUB_TOKEN: ${{ github.token }}
+          DRY_RUN: "true"
