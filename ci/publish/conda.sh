@@ -6,9 +6,6 @@
 set -euo pipefail
 
 {
-  # shellcheck disable=SC1091
-  . /usr/share/miniconda/etc/profile.d/conda.sh
-  conda activate base
   conda install -y anaconda-client
   pkgs_to_upload=$(find "${CONDA_OUTPUT_DIR}" -name "*.conda" -o -name "*.tar.bz2")
 
