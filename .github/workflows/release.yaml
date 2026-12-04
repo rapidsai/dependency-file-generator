@@ -22,6 +22,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: $/.github/actions/release-environment
       - uses: $/.github/actions/semantic-release
         id: check-release
         with:
@@ -49,10 +50,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Install Release Tools
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends jq gh libatomic1 libstdc++6
+      - uses: $/.github/actions/release-environment
       - name: Download Conda Artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
