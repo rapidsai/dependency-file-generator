@@ -19,6 +19,7 @@
                         "constraints_dir": {"type": "string"},
                         "conda_dir": {"type": "string"},
                         "pyproject_dir": {"type": "string"},
+                        "pixi_dir": {"type": "string"},
                         "recipe_dir": {"type": "string"}
                     },
                     "additionalProperties": false,
@@ -259,7 +260,7 @@
             "items": {"$ref": "#/$defs/matrix-matcher"}
         },
         "output-types": {
-            "enum": ["conda", "requirements", "constraints", "pyproject", "conda-recipe-v1"]
+            "enum": ["conda", "requirements", "constraints", "pyproject", "conda-recipe-v1", "pixi"]
         },
         "output-types-array": {
             "type": "array",

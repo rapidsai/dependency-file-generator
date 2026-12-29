@@ -42,6 +42,9 @@ class Output(Enum):
     CONDA = "conda"
     """Generate a Conda environment file."""
 
+    PIXI = "pixi"
+    """Generate a Pixi ``pixi.toml`` manifest."""
+
 
 @dataclass
 class FileExtras:
@@ -96,6 +99,9 @@ class File:
 
     pyproject_dir: Path = Path(_constants.default_pyproject_dir)
     """The directory in which to write ``pyproject.toml``."""
+
+    pixi_dir: Path = Path(_constants.default_pixi_dir)
+    """The directory in which to write ``pixi.toml``."""
 
     recipe_dir: typing.Union[Path, None] = None
     """Directory containing the existing ``recipe.yaml``."""
@@ -208,6 +214,7 @@ def _parse_file(file_config: dict[str, typing.Any]) -> File:
         constraints_dir=Path(file_config.get("constraints_dir", _constants.default_constraints_dir)),
         conda_dir=Path(file_config.get("conda_dir", _constants.default_conda_dir)),
         pyproject_dir=Path(file_config.get("pyproject_dir", _constants.default_pyproject_dir)),
+        pixi_dir=Path(file_config.get("pixi_dir", _constants.default_pixi_dir)),
         recipe_dir=Path(file_config["recipe_dir"]) if "recipe_dir" in file_config else None,
     )
 

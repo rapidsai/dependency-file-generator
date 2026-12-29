@@ -11,6 +11,12 @@ import yaml
 
 from . import _config
 from ._constants import cli_name
+from ._pixi import (
+    WorkspaceFileEntry,
+    parse_dependencies_for_include,
+    render_standalone_pixi_toml,
+    render_workspace_pixi_toml,
+)
 from ._recipe import read_recipe, update_recipe
 
 __all__ = [
@@ -32,13 +38,18 @@ def delete_existing_files(root: str) -> None:
         The path (relative or absolute) to the root of the directory tree to search for files to delete.
     """
     for dirpath, _, filenames in os.walk(root):
-        for fn in filter(lambda fn: fn.endswith(".txt") or (fn.endswith(".yaml") and fn != "recipe.yaml"), filenames):
-            with open(file_path := os.path.join(dirpath, fn)) as f:
-                try:
-                    if HEADER in f.read():
-                        os.remove(file_path)
-                except UnicodeDecodeError:
-                    pass
+        for fn in filter(
+            lambda fn: fn.endswith(".txt") or (fn.endswith(".yaml") and fn != "recipe.yaml") or fn == "pixi.toml",
+            filenames,
+        ):
+            file_path = os.path.join(dirpath, fn)
+            try:
+                with open(file_path) as f:
+                    content = f.read()
+            except UnicodeDecodeError:
+                continue
+            if HEADER in content:
+                os.remove(file_path)
 
 
 def dedupe(
@@ -167,6 +178,14 @@ def make_dependency_file(
         file_contents = update_recipe(
             read_recipe(output_dir, file_name), dependencies, extras, relative_path_to_config_file
         )
+    elif file_type == _config.Output.PIXI:
+        resolved = parse_dependencies_for_include("dependencies", dependencies)
+        file_contents = render_standalone_pixi_toml(
+            entries=(WorkspaceFileEntry(file_key="default", matrix_combo=(), includes=(resolved,)),),
+            conda_channels=conda_channels,
+            config_file=config_file,
+            output_dir=output_dir,
+        )
     elif file_type == _config.Output.PYPROJECT:
         if extras is None or extras.table is None:
             raise ValueError("The 'extras' field must be provided for the 'pyproject' file type.")
@@ -213,7 +232,7 @@ def make_dependency_file(
                 # If table is not a super-table (i.e. if it has its own contents and is
                 # not simply parted of a nested table name 'x.y.z') add a new line
                 # before adding a new sub-table.
-                if not table.is_super_table():
+                if not (isinstance(table, tomlkit.items.Table) and table.is_super_table()):
                     table.add(tomlkit.nl())
                 table[section] = tomlkit.table()
                 table = table[section]
@@ -278,6 +297,10 @@ def get_filename(file_type: _config.Output, file_key: str, matrix_combo: dict[st
         # need to have that exact name and are never prefixed.
         file_name_prefix = "pyproject"
         suffix = ""
+    elif file_type == _config.Output.PIXI:
+        file_ext = ".toml"
+        file_name_prefix = "pixi"
+        suffix = ""
     filename = "_".join(filter(None, (file_type_prefix, file_name_prefix, suffix))).replace(".", "")
     return filename + file_ext
 
@@ -297,7 +320,8 @@ def get_output_dir(*, file_type: _config.Output, config_file_path: os.PathLike, 
         Path to the dependency-file-generator config file (e.g. dependencies.yaml).
     file_config : File
         A dictionary corresponding to one of the [files.$FILENAME] sections of
-        the dependencies.yaml file. May contain `conda_dir`, `pyproject_dir`, or `requirements_dir`.
+        the dependencies.yaml file. May contain `conda_dir`, `pyproject_dir`,
+        `pixi_dir`, or `requirements_dir`.
 
     Returns
     -------
@@ -317,6 +341,8 @@ def get_output_dir(*, file_type: _config.Output, config_file_path: os.PathLike, 
         path.append(file_config.recipe_dir)
     elif file_type == _config.Output.PYPROJECT:
         path.append(file_config.pyproject_dir)
+    elif file_type == _config.Output.PIXI:
+        path.append(file_config.pixi_dir)
     return os.path.join(*path)
 
 
@@ -381,6 +407,53 @@ class _DependencyCollection:
         return [*sorted(self.str_deps)]
 
 
+def _collect_include_dependencies(
+    parsed_config: _config.Config,
+    include: str,
+    file_type: _config.Output,
+    matrix_combo: dict[str, str],
+) -> list[typing.Union[str, _config.PipRequirements, dict[str, typing.Any]]]:
+    matching_outputs = {_config.Output.CONDA, _config.Output.PIXI} if file_type == _config.Output.PIXI else {file_type}
+    dependencies: list[typing.Union[str, _config.PipRequirements, dict[str, typing.Any]]] = []
+    dependency_entry = parsed_config.dependencies[include]
+
+    for common_entry in dependency_entry.common:
+        if not (common_entry.output_types & matching_outputs):
+            continue
+        dependencies.extend(common_entry.packages)
+
+    for specific_entry in dependency_entry.specific:
+        if not (specific_entry.output_types & matching_outputs):
+            continue
+
+        num_matrices = len(specific_entry.matrices)
+        num_unique = len(
+            {frozenset(specific_matrices_entry.matrix.items()) for specific_matrices_entry in specific_entry.matrices}
+        )
+        if num_matrices != num_unique:
+            err = f"All matrix entries must be unique. Found duplicates in '{include}':"
+            for specific_matrices_entry in specific_entry.matrices:
+                err += f"\n - {specific_matrices_entry.matrix}"
+            raise ValueError(err)
+
+        fallback_entry = None
+        for specific_matrices_entry in specific_entry.matrices:
+            if not specific_matrices_entry.matrix:
+                fallback_entry = specific_matrices_entry
+                continue
+
+            if should_use_specific_entry(matrix_combo, specific_matrices_entry.matrix):
+                dependencies.extend(specific_matrices_entry.packages or [])
+                break
+        else:
+            if fallback_entry:
+                dependencies.extend(fallback_entry.packages)
+            else:
+                raise ValueError(f"No matching matrix found in '{include}' for: {matrix_combo}")
+
+    return dependencies
+
+
 def make_dependency_files(
     *,
     parsed_config: _config.Config,
@@ -438,6 +511,9 @@ def make_dependency_files(
     # initialize a container for "all dependencies found across all files", to support
     # passing multiple files keys and writing a merged result to stdout
     all_dependencies = _DependencyCollection(str_deps=set(), dict_deps={})
+    pixi_workspace_targets: dict[str, tuple[str, list[WorkspaceFileEntry]]] = {}
+    pixi_stdout_entries: list[WorkspaceFileEntry] = []
+    pixi_stdout_output_dir: typing.Union[str, None] = None
 
     for file_key in file_keys:
         file_config = parsed_config.files[file_key]
@@ -453,61 +529,44 @@ def make_dependency_files(
             if _config.Output.CONDA_RECIPE_V1 in file_types_to_generate:
                 raise ValueError("Conda recipe outputs can't have more than one matrix output")
         for file_type in file_types_to_generate:
+            if file_type == _config.Output.PIXI:
+                output_dir = get_output_dir(
+                    file_type=file_type,
+                    config_file_path=parsed_config.path,
+                    file_config=file_config,
+                )
+                for matrix_combo in calculated_grid:
+                    resolved_includes = tuple(
+                        parse_dependencies_for_include(
+                            include,
+                            _collect_include_dependencies(parsed_config, include, file_type, matrix_combo),
+                        )
+                        for include in file_config.includes
+                    )
+                    entry = WorkspaceFileEntry(
+                        file_key=file_key,
+                        matrix_combo=tuple(matrix_combo.items()),
+                        includes=resolved_includes,
+                    )
+                    if to_stdout:
+                        pixi_stdout_entries.append(entry)
+                        if pixi_stdout_output_dir is None:
+                            pixi_stdout_output_dir = output_dir
+                    else:
+                        norm_dir = os.path.normpath(os.path.abspath(output_dir))
+                        if norm_dir not in pixi_workspace_targets:
+                            pixi_workspace_targets[norm_dir] = (output_dir, [])
+                        pixi_workspace_targets[norm_dir][1].append(entry)
+                continue
+
             for matrix_combo in calculated_grid:
-                dependencies = []
+                dependencies: list[typing.Union[str, _config.PipRequirements, dict[str, typing.Any]]] = []
 
                 # Collect all includes from each dependency list corresponding
                 # to this (file_name, file_type, matrix_combo) tuple. The
                 # current tuple corresponds to a single file to be written.
                 for include in file_config.includes:
-                    dependency_entry = parsed_config.dependencies[include]
-
-                    for common_entry in dependency_entry.common:
-                        if file_type not in common_entry.output_types:
-                            continue
-                        dependencies.extend(common_entry.packages)
-
-                    for specific_entry in dependency_entry.specific:
-                        if file_type not in specific_entry.output_types:
-                            continue
-
-                        # Ensure that all specific matrices are unique
-                        num_matrices = len(specific_entry.matrices)
-                        num_unique = len(
-                            {
-                                frozenset(specific_matrices_entry.matrix.items())
-                                for specific_matrices_entry in specific_entry.matrices
-                            }
-                        )
-                        if num_matrices != num_unique:
-                            err = f"All matrix entries must be unique. Found duplicates in '{include}':"
-                            for specific_matrices_entry in specific_entry.matrices:
-                                err += f"\n - {specific_matrices_entry.matrix}"
-                            raise ValueError(err)
-
-                        fallback_entry = None
-                        for specific_matrices_entry in specific_entry.matrices:
-                            # An empty `specific_matrices_entry["matrix"]` is
-                            # valid and can be used to specify a fallback_entry for a
-                            # `matrix_combo` for which no specific entry
-                            # exists. In that case we save the fallback_entry result
-                            # and only use it at the end if nothing more
-                            # specific is found.
-                            if not specific_matrices_entry.matrix:
-                                fallback_entry = specific_matrices_entry
-                                continue
-
-                            if should_use_specific_entry(matrix_combo, specific_matrices_entry.matrix):
-                                # A package list may be empty as a way to
-                                # indicate that for some matrix elements no
-                                # packages should be installed.
-                                dependencies.extend(specific_matrices_entry.packages or [])
-                                break
-                        else:
-                            if fallback_entry:
-                                dependencies.extend(fallback_entry.packages)
-                            else:
-                                raise ValueError(f"No matching matrix found in '{include}' for: {matrix_combo}")
+                    dependencies.extend(_collect_include_dependencies(parsed_config, include, file_type, matrix_combo))
 
                 # Dedupe deps and print / write to filesystem
                 full_file_name = get_filename(file_type, file_key, matrix_combo)
@@ -539,6 +598,33 @@ def make_dependency_files(
                     file_path = os.path.join(output_dir, full_file_name)
                     with open(file_path, "w") as f:
                         f.write(contents)
+
+    if to_stdout and output == {_config.Output.PIXI}:
+        stdout_dir = (
+            pixi_stdout_output_dir
+            if pixi_stdout_output_dir is not None
+            else (os.path.dirname(parsed_config.path) or ".")
+        )
+        contents = render_standalone_pixi_toml(
+            entries=pixi_stdout_entries,
+            conda_channels=conda_channels,
+            config_file=parsed_config.path,
+            output_dir=stdout_dir,
+        )
+        print(contents)
+        return
+
+    for output_dir, target_entries in pixi_workspace_targets.values():
+        contents = render_workspace_pixi_toml(
+            entries=target_entries,
+            conda_channels=conda_channels,
+            config_file=parsed_config.path,
+            output_dir=output_dir,
+        )
+        os.makedirs(output_dir, exist_ok=True)
+        file_path = os.path.join(output_dir, get_filename(_config.Output.PIXI, "", {}))
+        with open(file_path, "w") as f:
+            f.write(contents)
 
     # create one unified output from all the file_keys, and print it to stdout
     if to_stdout and len(file_keys) > 1:

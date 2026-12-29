@@ -65,7 +65,8 @@ def validate_args(argv):
         help=(
             "A string representing a conda channel to prepend to the list of "
             "channels. This option is only valid with --output "
-            f"{Output.CONDA.value} or no --output. May be specified multiple times."
+            f"{Output.CONDA.value}, --output {Output.PIXI.value}, or no --output. "
+            "May be specified multiple times."
         ),
     )
 
@@ -107,8 +108,11 @@ def validate_args(argv):
             + "".join([f"\n  {x}" for x in ["--file-key", "--output", "--matrix"]])
         )
 
-    if args.prepend_channels and args.output and args.output != Output.CONDA.value:
-        raise ValueError(f"--prepend-channel is only valid with --output {Output.CONDA.value}")
+    if args.prepend_channels and args.output and args.output not in {Output.CONDA.value, Output.PIXI.value}:
+        raise ValueError(
+            f"--prepend-channel is only valid with --output {Output.CONDA.value} or --output {Output.PIXI.value}, "
+            f"got --output {args.output!r}. Remove --prepend-channel or use a supported --output value."
+        )
 
     # If --clean was passed without arguments, default to cleaning from the root of the
     # tree where the config file is.
