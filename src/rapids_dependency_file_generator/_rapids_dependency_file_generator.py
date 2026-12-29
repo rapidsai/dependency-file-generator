@@ -599,7 +599,7 @@ def make_dependency_files(
                     with open(file_path, "w") as f:
                         f.write(contents)
 
-    if to_stdout and output == {_config.Output.PIXI}:
+    if to_stdout and (output == {_config.Output.PIXI} or pixi_stdout_entries):
         stdout_dir = (
             pixi_stdout_output_dir
             if pixi_stdout_output_dir is not None
@@ -612,7 +612,8 @@ def make_dependency_files(
             output_dir=stdout_dir,
         )
         print(contents)
-        return
+        if output == {_config.Output.PIXI}:
+            return
 
     for output_dir, target_entries in pixi_workspace_targets.values():
         contents = render_workspace_pixi_toml(

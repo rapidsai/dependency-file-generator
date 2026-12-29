@@ -26,7 +26,7 @@ ARCH_TO_SUBDIR: Mapping[str, str] = MappingProxyType(
 DEFAULT_SUBDIRS: tuple[str, ...] = ("linux-64", "linux-aarch64")
 SYSROOT_PACKAGES: frozenset[str] = frozenset({"sysroot_linux-64", "sysroot_linux-aarch64"})
 
-_CONDA_NAME_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)")
+_CONDA_NAME_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._+-]*)")
 _CONDA_CLAUSE_RE = re.compile(r"^(?:(\*)|(==|!=|>=|<=|~=|=(?!=)|<|>)?([A-Za-z0-9*][A-Za-z0-9._*+-]*))$")
 _CONDA_BUILD_RE = re.compile(r"^[A-Za-z0-9._*-]+$")
 _CONDA_BUILD_SPLIT_RE = re.compile(r"(?<![!<>=~])=(?!=)")
@@ -428,7 +428,16 @@ def parse_conda_spec(spec: str) -> CondaSpec:
             version_raw = after_eq[:split_idx]
             build = after_eq[split_idx + 1 :]
         else:
-            version_raw = remainder
+            tokens = _compact_conda_version_whitespace(remainder).split()
+            if len(tokens) == 1:
+                version_raw = tokens[0]
+            elif len(tokens) == 2:
+                version_raw, build = tokens
+            else:
+                raise ValueError(
+                    f"Malformed conda requirement {spec!r}: found {len(tokens)} whitespace-separated "
+                    "constraint tokens after the package name, expected at most 2 (version and optional build)."
+                )
     else:
         raise ValueError(
             f"Malformed conda requirement {spec!r}: unexpected constraint syntax {remainder!r}. "
@@ -727,11 +736,11 @@ def _split_payload_into_layers(payload: FeaturePayload) -> tuple[FeatureLayer, .
         num_layers = max(num_layers, len(pspecs))
     for per_name in target_conda_by_subdir.values():
         for name, cspecs in per_name.items():
-            offset = 1 if name in shared_conda_by_name else 0
+            offset = len(shared_conda_by_name.get(name, ()))
             num_layers = max(num_layers, len(cspecs) + offset)
     for per_name_p in target_pypi_by_subdir.values():
         for name, pspecs in per_name_p.items():
-            offset = 1 if name in shared_pypi_by_name else 0
+            offset = len(shared_pypi_by_name.get(name, ()))
             num_layers = max(num_layers, len(pspecs) + offset)
 
     layers: list[FeatureLayer] = []
@@ -747,7 +756,7 @@ def _split_payload_into_layers(payload: FeaturePayload) -> tuple[FeatureLayer, .
         for subdir, per_name in target_conda_by_subdir.items():
             entries: list[CondaSpec] = []
             for name, cspecs in sorted(per_name.items()):
-                offset = 1 if name in shared_conda_by_name else 0
+                offset = len(shared_conda_by_name.get(name, ()))
                 idx = layer_idx - offset
                 if 0 <= idx < len(cspecs):
                     entries.append(cspecs[idx])
@@ -758,7 +767,7 @@ def _split_payload_into_layers(payload: FeaturePayload) -> tuple[FeatureLayer, .
         for subdir, per_name_p in target_pypi_by_subdir.items():
             p_entries: list[PypiSpec] = []
             for name, pspecs in sorted(per_name_p.items()):
-                offset = 1 if name in shared_pypi_by_name else 0
+                offset = len(shared_pypi_by_name.get(name, ()))
                 idx = layer_idx - offset
                 if 0 <= idx < len(pspecs):
                     p_entries.append(pspecs[idx])

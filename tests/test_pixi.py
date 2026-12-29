@@ -13,6 +13,7 @@ from rapids_dependency_file_generator._pixi import (
     map_arch_to_subdir,
     normalize_channel,
     parse_conda_spec,
+    parse_dependencies_for_include,
     parse_pypi_spec,
     sanitize_environment_name,
 )
@@ -34,11 +35,16 @@ from rapids_dependency_file_generator._rapids_dependency_file_generator import (
         ("libcudf==27.2.*,>=0.0.0a0", CondaSpec(name="libcudf", version="27.2.*,>=0.0.0a0")),
         ("cuda-version=13.4", CondaSpec(name="cuda-version", version="=13.4")),
         ("gcc_linux-64=14.*", CondaSpec(name="gcc_linux-64", version="14.*")),
+        ("g++_linux-64=14.*", CondaSpec(name="g++_linux-64", version="14.*")),
+        ("g++_linux-aarch64=14.*", CondaSpec(name="g++_linux-aarch64", version="14.*")),
+        ("libstdc++-ng>=12", CondaSpec(name="libstdc++-ng", version=">=12")),
         ("sysroot_linux-64==2.28", CondaSpec(name="sysroot_linux-64", version="==2.28")),
         ("polars==2.2.*", CondaSpec(name="polars", version="2.2.*")),
         ("pytest-rerunfailures!=16.0.0", CondaSpec(name="pytest-rerunfailures", version="!=16.0.0")),
         ("pkg >=1.0", CondaSpec(name="pkg", version=">=1.0")),
         ("pkg >= 1.0, < 2.0", CondaSpec(name="pkg", version=">=1.0,<2.0")),
+        ("pkg= 1.2", CondaSpec(name="pkg", version="=1.2")),
+        ("pkg=1.2 py312_0", CondaSpec(name="pkg", version="=1.2", build="py312_0")),
         ("libxgboost=*=cuda*", CondaSpec(name="libxgboost", version="*", build="cuda*")),
         ("pkg=1.2=py312_0", CondaSpec(name="pkg", version="1.2", build="py312_0")),
         ("pkg==1.2=py312_0", CondaSpec(name="pkg", version="==1.2", build="py312_0")),
@@ -62,6 +68,7 @@ def test_parse_conda_spec_valid(spec: str, expected: CondaSpec) -> None:
         ("pkg=", "trailing '=' has no version specifier"),
         ("pkg=1.0=", "Malformed conda build string"),
         ("pkg=1.0=a=b", "multiple build '=' delimiters"),
+        ("pkg=1.2 b1 extra", "whitespace-separated constraint tokens"),
         ("pkg[extra]", "unexpected constraint syntax"),
         ("pkg>=1.0,", "Empty version clause"),
         ("pkg 1.0 b1 extra", "whitespace-separated constraint tokens"),
@@ -744,3 +751,217 @@ def test_make_dependency_file_direct_call_for_pixi(tmp_path: Path) -> None:
     assert doc["workspace"]["requires-pixi"] == ">=0.87.0"
     assert doc["dependencies"] == {"cmake": ">=4.3"}
     assert doc["pypi-dependencies"] == {"nvidia-sphinx-theme": "*"}
+
+
+def test_conda_and_pypi_spec_to_toml_value_complex_forms() -> None:
+    conda_with_channel = parse_conda_spec("conda-forge::pkg>=1.0").to_toml_value()
+    assert conda_with_channel == {"version": ">=1.0", "channel": "conda-forge"}
+
+    conda_with_build = parse_conda_spec("libxgboost=*=cuda*").to_toml_value()
+    assert conda_with_build == {"version": "*", "build": "cuda*"}
+
+    pypi_extras = parse_pypi_spec("tensorflow[and-cuda]").to_toml_value()
+    assert pypi_extras == {"version": "*", "extras": ["and-cuda"]}
+
+    pypi_url = parse_pypi_spec("pkg @ https://example.com/pkg-1.0.whl").to_toml_value()
+    assert pypi_url == {"url": "https://example.com/pkg-1.0.whl"}
+
+    pypi_git = parse_pypi_spec("pkg[a] @ git+https://github.com/org/repo.git@main#subdirectory=python").to_toml_value()
+    assert pypi_git == {
+        "git": "https://github.com/org/repo.git",
+        "rev": "main",
+        "subdirectory": "python",
+        "extras": ["a"],
+    }
+
+
+def test_sanitize_environment_name_non_alphanumeric_raises() -> None:
+    with pytest.raises(ValueError, match="contains no alphanumeric characters"):
+        sanitize_environment_name("___", ())
+
+
+def test_parse_dependencies_for_include_unsupported_map_raises() -> None:
+    with pytest.raises(ValueError, match="Unsupported map dependency"):
+        parse_dependencies_for_include("build", [{"if": "unix", "then": "make"}])
+
+
+def test_workspace_multiple_shared_constraints_plus_target_constraint_do_not_collide(tmp_path: Path) -> None:
+    config_path = tmp_path / "dependencies.yaml"
+    config_path.write_text(
+        dedent(
+            """\
+            files:
+              all:
+                output: pixi
+                matrix:
+                  arch: [x86_64, aarch64]
+                includes: [core]
+            channels:
+              - conda-forge
+            dependencies:
+              core:
+                common:
+                  - output_types: conda
+                    packages:
+                      - foo>=1.0
+                  - output_types: pixi
+                    packages:
+                      - foo<2.0
+                specific:
+                  - output_types: conda
+                    matrices:
+                      - matrix:
+                          arch: x86_64
+                        packages:
+                          - foo!=1.5
+                      - matrix:
+                          arch: aarch64
+                        packages: []
+            """
+        )
+    )
+
+    main(["--config", str(config_path)])
+
+    doc = tomlkit.loads((tmp_path / "pixi.toml").read_text())
+    assert doc["feature"]["core"]["dependencies"] == {"foo": "<2.0"}
+    assert "target" not in doc["feature"]["core"]
+    assert doc["feature"]["core-2"]["dependencies"] == {"foo": ">=1.0"}
+    assert "target" not in doc["feature"]["core-2"]
+    assert "dependencies" not in doc["feature"]["core-3"]
+    assert doc["feature"]["core-3"]["target"]["linux-64"]["dependencies"] == {"foo": "!=1.5"}
+    assert doc["environments"]["all"]["features"] == ["core", "core-2", "core-3"]
+
+
+def test_stdout_mode_intra_include_duplicate_constraints_use_overflow_feature(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config_path = tmp_path / "dependencies.yaml"
+    config_path.write_text(
+        dedent(
+            """\
+            files:
+              all:
+                output: none
+                includes: [runtime]
+            channels:
+              - conda-forge
+            dependencies:
+              runtime:
+                common:
+                  - output_types: conda
+                    packages:
+                      - numpy>=2.0,<3.0
+                  - output_types: pixi
+                    packages:
+                      - numpy==2.0.*
+            """
+        )
+    )
+
+    main(["--config", str(config_path), "--output", "pixi", "--file-key", "all", "--matrix", "arch=x86_64"])
+    doc = tomlkit.loads(capsys.readouterr().out)
+
+    assert "dependencies" not in doc
+    assert doc["feature"]["runtime"]["dependencies"] == {"numpy": "2.0.*"}
+    assert doc["feature"]["runtime-2"]["dependencies"] == {"numpy": ">=2.0,<3.0"}
+    assert doc["environments"]["default"] == {
+        "features": ["runtime", "runtime-2"],
+        "no-default-feature": True,
+    }
+
+
+def test_stdout_mode_multiple_file_keys_with_duplicate_constraints_use_features(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config_path = tmp_path / "dependencies.yaml"
+    config_path.write_text(
+        dedent(
+            """\
+            files:
+              all:
+                output: none
+                includes: [run_polars]
+              compat:
+                output: none
+                includes: [compat_polars]
+            channels:
+              - conda-forge
+            dependencies:
+              run_polars:
+                common:
+                  - output_types: conda
+                    packages:
+                      - polars>=2.0,<2.3
+              compat_polars:
+                common:
+                  - output_types: conda
+                    packages:
+                      - polars==2.2.*
+            """
+        )
+    )
+
+    main(
+        [
+            "--config",
+            str(config_path),
+            "--output",
+            "pixi",
+            "--file-key",
+            "all",
+            "--file-key",
+            "compat",
+            "--matrix",
+            "arch=x86_64",
+        ]
+    )
+    doc = tomlkit.loads(capsys.readouterr().out)
+
+    assert "dependencies" not in doc
+    assert doc["feature"]["run_polars"]["dependencies"] == {"polars": ">=2.0,<2.3"}
+    assert doc["feature"]["compat_polars"]["dependencies"] == {"polars": "2.2.*"}
+    assert doc["environments"]["default"] == {
+        "features": ["run_polars", "compat_polars"],
+        "no-default-feature": True,
+    }
+
+
+def test_make_dependency_files_pixi_stdout_with_output_none(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config_path = tmp_path / "dependencies.yaml"
+    config_path.write_text(
+        dedent(
+            """\
+            files:
+              checks:
+                output: pixi
+                includes: [lint]
+            channels:
+              - conda-forge
+            dependencies:
+              lint:
+                common:
+                  - output_types: conda
+                    packages:
+                      - pre-commit
+            """
+        )
+    )
+
+    make_dependency_files(
+        parsed_config=_config.load_config_from_file(config_path),
+        file_keys=["checks"],
+        output=None,
+        matrix={"arch": ["x86_64"]},
+        prepend_channels=[],
+        to_stdout=True,
+    )
+    doc = tomlkit.loads(capsys.readouterr().out)
+    assert doc["workspace"]["platforms"] == ["linux-64"]
+    assert doc["dependencies"] == {"pre-commit": "*"}
+
