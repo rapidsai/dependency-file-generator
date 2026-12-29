@@ -51,6 +51,9 @@ from rapids_dependency_file_generator._rapids_dependency_file_generator import (
         ("pkg 1.2.* cuda*", CondaSpec(name="pkg", version="1.2.*", build="cuda*")),
         ("conda-forge::pkg>=1.0", CondaSpec(name="pkg", version=">=1.0", channel="conda-forge")),
         ("conda-forge::pkg", CondaSpec(name="pkg", version="*", channel="conda-forge")),
+        ("conda-forge/linux-64::pkg>=1.0", CondaSpec(name="pkg", version=">=1.0", channel="conda-forge/linux-64")),
+        ("pkg>=1!2.0", CondaSpec(name="pkg", version=">=1!2.0")),
+        ("pkg==1!2.0.*", CondaSpec(name="pkg", version="1!2.0.*")),
     ],
 )
 def test_parse_conda_spec_valid(spec: str, expected: CondaSpec) -> None:
@@ -85,6 +88,7 @@ def test_parse_conda_spec_malformed_raises(spec: str, match: str) -> None:
         ("nvidia-sphinx-theme", PypiSpec(name="nvidia-sphinx-theme", version="*")),
         ("polars-iceberg>=0.1.0", PypiSpec(name="polars-iceberg", version=">=0.1.0")),
         ("pkg==2.2.*", PypiSpec(name="pkg", version="==2.2.*")),
+        ("pkg>=1!2.0", PypiSpec(name="pkg", version=">=1!2.0")),
         ("tensorflow[and-cuda]", PypiSpec(name="tensorflow", version="*", extras=("and-cuda",))),
         ("pkg[a, b]>=1.0,<2.0", PypiSpec(name="pkg", version=">=1.0,<2.0", extras=("a", "b"))),
         (
@@ -134,6 +138,8 @@ def test_parse_pypi_spec_invalid_raises(spec: str, match: str) -> None:
     [
         ("conda-forge", "conda-forge"),
         ("rapidsai-nightly", "rapidsai-nightly"),
+        ("nvidia/label/cuda-12.9.0", "nvidia/label/cuda-12.9.0"),
+        ("conda-forge/linux-64", "conda-forge/linux-64"),
         ("https://conda.anaconda.org/conda-forge", "https://conda.anaconda.org/conda-forge"),
         ("file:///tmp/my-channel", "file:///tmp/my-channel"),
     ],
@@ -145,11 +151,13 @@ def test_normalize_channel_preserves_names_and_urls(channel: str, expected: str)
 def test_normalize_channel_converts_local_paths_to_file_uri(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     local_dir = tmp_path / "local-channel"
     local_dir.mkdir()
+    nested_dir = tmp_path / "sub" / "channel"
+    nested_dir.mkdir(parents=True)
     assert normalize_channel(str(local_dir)) == local_dir.resolve().as_uri()
 
     monkeypatch.chdir(tmp_path)
     assert normalize_channel("./local-channel") == local_dir.resolve().as_uri()
-    assert normalize_channel("sub/channel") == (tmp_path / "sub" / "channel").resolve().as_uri()
+    assert normalize_channel("sub/channel") == nested_dir.resolve().as_uri()
 
 
 def test_normalize_channel_empty_raises() -> None:
@@ -177,6 +185,12 @@ def test_infer_glibc_version_from_sysroot() -> None:
     assert infer_glibc_version((CondaSpec(name="sysroot_linux-64", version="==2.28"),)) == "2.28"
     assert infer_glibc_version((CondaSpec(name="sysroot_linux-aarch64", version="=2.17"),)) == "2.17"
     assert infer_glibc_version((CondaSpec(name="cmake", version=">=4.3"),)) is None
+
+
+def test_infer_glibc_version_scoped_by_subdir() -> None:
+    specs = (CondaSpec(name="sysroot_linux-64", version="==2.28"),)
+    assert infer_glibc_version(specs, subdir="linux-64") == "2.28"
+    assert infer_glibc_version(specs, subdir="linux-aarch64") is None
 
 
 def test_infer_glibc_version_conflicting_raises() -> None:

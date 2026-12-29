@@ -15,7 +15,7 @@ import tomlkit
 import tomlkit.items
 
 from . import _config
-from ._constants import cli_name, default_requires_pixi
+from ._constants import HEADER, cli_name, default_requires_pixi
 
 ARCH_TO_SUBDIR: Mapping[str, str] = MappingProxyType(
     {
@@ -27,13 +27,13 @@ DEFAULT_SUBDIRS: tuple[str, ...] = ("linux-64", "linux-aarch64")
 SYSROOT_PACKAGES: frozenset[str] = frozenset({"sysroot_linux-64", "sysroot_linux-aarch64"})
 
 _CONDA_NAME_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._+-]*)")
-_CONDA_CLAUSE_RE = re.compile(r"^(?:(\*)|(==|!=|>=|<=|~=|=(?!=)|<|>)?([A-Za-z0-9*][A-Za-z0-9._*+-]*))$")
+_CONDA_CLAUSE_RE = re.compile(r"^(?:(\*)|(==|!=|>=|<=|~=|=(?!=)|<|>)?((?:[0-9]+!)?[A-Za-z0-9*][A-Za-z0-9._*+-]*))$")
 _CONDA_BUILD_RE = re.compile(r"^[A-Za-z0-9._*-]+$")
 _CONDA_BUILD_SPLIT_RE = re.compile(r"(?<![!<>=~])=(?!=)")
 
 _PYPI_SPEC_RE = re.compile(r"^([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(?:\[([^\]]*)\])?\s*(.*)$")
 _PYPI_EXTRA_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-_PYPI_CLAUSE_RE = re.compile(r"^(===|==|!=|~=|>=|<=|>|<)\s*([A-Za-z0-9][A-Za-z0-9._*+-]*)$")
+_PYPI_CLAUSE_RE = re.compile(r"^(===|==|!=|~=|>=|<=|>|<)\s*((?:[0-9]+!)?[A-Za-z0-9][A-Za-z0-9._*+-]*)$")
 
 _URL_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 _SYSROOT_VERSION_RE = re.compile(r"^(?:==|=)?([0-9]+(?:\.[0-9]+)*)$")
@@ -204,7 +204,12 @@ def normalize_channel(channel: str) -> str:
         )
     if _URL_SCHEME_RE.match(stripped):
         return stripped
-    if os.path.isabs(stripped) or stripped.startswith(".") or "/" in stripped or "\\" in stripped:
+    if (
+        os.path.isabs(stripped)
+        or stripped.startswith(".")
+        or "\\" in stripped
+        or ("/" in stripped and Path(stripped).exists())
+    ):
         return Path(stripped).resolve().as_uri()
     return stripped
 
@@ -622,13 +627,20 @@ def parse_dependencies_for_include(
     )
 
 
-def infer_glibc_version(conda_specs: Sequence[CondaSpec] | frozenset[CondaSpec]) -> str | None:
+def infer_glibc_version(
+    conda_specs: Sequence[CondaSpec] | frozenset[CondaSpec],
+    *,
+    subdir: str | None = None,
+) -> str | None:
     """Infer a Pixi ``glibc`` platform constraint from ``sysroot_linux-*`` specs.
 
     Parameters
     ----------
     conda_specs : Sequence[CondaSpec] | frozenset[CondaSpec]
         Parsed conda specifications for a single target subdir.
+    subdir : str | None, default None
+        Target Pixi subdir (e.g. ``"linux-64"``). When provided, only
+        ``sysroot_<subdir>`` specifications are inspected.
 
     Returns
     -------
@@ -636,9 +648,10 @@ def infer_glibc_version(conda_specs: Sequence[CondaSpec] | frozenset[CondaSpec])
         Inferred glibc version (e.g. ``"2.28"``) or ``None`` if no pinned
         ``sysroot_linux-*`` specification is present.
     """
+    allowed_packages = (f"sysroot_{subdir}",) if subdir is not None else SYSROOT_PACKAGES
     versions: set[str] = set()
     for spec in conda_specs:
-        if spec.name in SYSROOT_PACKAGES:
+        if spec.name in allowed_packages:
             match = _SYSROOT_VERSION_RE.match(spec.version)
             if match is not None:
                 versions.add(match.group(1))
@@ -746,16 +759,16 @@ def _split_payload_into_layers(payload: FeaturePayload) -> tuple[FeatureLayer, .
     layers: list[FeatureLayer] = []
     for layer_idx in range(num_layers):
         layer_shared_conda = tuple(
-            cspecs[layer_idx] for _, cspecs in sorted(shared_conda_by_name.items()) if layer_idx < len(cspecs)
+            cspecs[layer_idx] for cspecs in shared_conda_by_name.values() if layer_idx < len(cspecs)
         )
         layer_shared_pypi = tuple(
-            pspecs[layer_idx] for _, pspecs in sorted(shared_pypi_by_name.items()) if layer_idx < len(pspecs)
+            pspecs[layer_idx] for pspecs in shared_pypi_by_name.values() if layer_idx < len(pspecs)
         )
 
         layer_target_conda_list: list[tuple[str, tuple[CondaSpec, ...]]] = []
         for subdir, per_name in target_conda_by_subdir.items():
             entries: list[CondaSpec] = []
-            for name, cspecs in sorted(per_name.items()):
+            for name, cspecs in per_name.items():
                 offset = len(shared_conda_by_name.get(name, ()))
                 idx = layer_idx - offset
                 if 0 <= idx < len(cspecs):
@@ -766,7 +779,7 @@ def _split_payload_into_layers(payload: FeaturePayload) -> tuple[FeatureLayer, .
         layer_target_pypi_list: list[tuple[str, tuple[PypiSpec, ...]]] = []
         for subdir, per_name_p in target_pypi_by_subdir.items():
             p_entries: list[PypiSpec] = []
-            for name, pspecs in sorted(per_name_p.items()):
+            for name, pspecs in per_name_p.items():
                 offset = len(shared_pypi_by_name.get(name, ()))
                 idx = layer_idx - offset
                 if 0 <= idx < len(pspecs):
@@ -790,7 +803,7 @@ def _format_header(config_file: os.PathLike[str] | str, output_dir: os.PathLike[
     relative_path = os.path.relpath(config_file, output_dir)
     return textwrap.dedent(
         f"""\
-        # This file is generated by `{cli_name}`.
+        {HEADER}
         # To make changes, edit {relative_path} and run `{cli_name}`.
 
         """
@@ -917,29 +930,26 @@ def _choose_variant_feature_names(
         payload = payload_groups[0][0]
         return {payload: _claim_unique_name(include, used_names)}
 
-    all_keys: list[str] = []
-    for _, env_refs in payload_groups:
-        for _, non_arch_combo in env_refs:
-            for key, _ in non_arch_combo:
-                if key not in all_keys:
-                    all_keys.append(key)
+    precomputed_groups: list[tuple[FeaturePayload, list[tuple[str, dict[str, str | None]]]]] = [
+        (payload, [(env_name, dict(non_arch_combo)) for env_name, non_arch_combo in env_refs])
+        for payload, env_refs in payload_groups
+    ]
+    all_keys = list(
+        dict.fromkeys(key for _, env_maps in precomputed_groups for _, combo_map in env_maps for key in combo_map)
+    )
 
     varying_keys: list[str] = []
     for key in all_keys:
-        per_group_values: list[set[str | None]] = []
-        for _, env_refs in payload_groups:
-            group_vals = {dict(non_arch_combo).get(key) for _, non_arch_combo in env_refs}
-            per_group_values.append(group_vals)
+        per_group_values = [{combo_map.get(key) for _, combo_map in env_maps} for _, env_maps in precomputed_groups]
         distinct_across_groups = set().union(*per_group_values)
         constant_in_each_group = all(len(vals) == 1 for vals in per_group_values)
         if len(distinct_across_groups) > 1 and constant_in_each_group:
             varying_keys.append(key)
 
     result: dict[FeaturePayload, str] = {}
-    for payload, env_refs in payload_groups:
-        first_env_name, first_combo = env_refs[0]
-        first_combo_map = dict(first_combo)
-        suffix_keys = varying_keys if varying_keys else [k for k, _ in first_combo]
+    for payload, env_maps in precomputed_groups:
+        first_env_name, first_combo_map = env_maps[0]
+        suffix_keys = varying_keys if varying_keys else list(first_combo_map)
         suffix_parts = [f"{k}{val.replace('.', '')}" for k in suffix_keys if (val := first_combo_map.get(k))]
         candidate = f"{include}-{'-'.join(suffix_parts)}" if suffix_parts else include
         result[payload] = _claim_unique_name(candidate, used_names, fallback_suffix=first_env_name)
@@ -1014,16 +1024,15 @@ def render_workspace_pixi_toml(
                     subdirs.append(subdir)
                     entries_by_subdir[subdir] = entry
 
-        include_names: list[str] = []
-        for entry in group_entries:
-            for inc in entry.includes:
-                if inc.include not in include_names:
-                    include_names.append(inc.include)
+        include_names = list(dict.fromkeys(inc.include for entry in group_entries for inc in entry.includes))
+        inc_maps_by_subdir = {
+            subdir: {inc.include: inc for inc in entries_by_subdir[subdir].includes} for subdir in subdirs
+        }
 
         env_plats: list[PlatformSpec] = []
         for subdir in subdirs:
             subdir_conda = frozenset().union(*(inc.conda for inc in entries_by_subdir[subdir].includes))
-            glibc_value = infer_glibc_version(subdir_conda)
+            glibc_value = infer_glibc_version(subdir_conda, subdir=subdir)
             plat = PlatformSpec(subdir=subdir, cuda=cuda_value, glibc=glibc_value)
             env_plats.append(plat)
             if plat not in workspace_platforms_seen:
@@ -1036,8 +1045,7 @@ def render_workspace_pixi_toml(
             conda_by_subdir: dict[str, frozenset[CondaSpec]] = {}
             pypi_by_subdir: dict[str, frozenset[PypiSpec]] = {}
             for subdir in subdirs:
-                inc_map = {inc.include: inc for inc in entries_by_subdir[subdir].includes}
-                resolved = inc_map.get(inc_name)
+                resolved = inc_maps_by_subdir[subdir].get(inc_name)
                 conda_by_subdir[subdir] = resolved.conda if resolved is not None else frozenset()
                 pypi_by_subdir[subdir] = resolved.pypi if resolved is not None else frozenset()
             payload = _build_feature_payload(subdirs, conda_by_subdir, pypi_by_subdir)
@@ -1143,7 +1151,7 @@ def render_standalone_pixi_toml(
 
     subdirs: list[str] = []
     includes_by_subdir: dict[str, dict[str, ResolvedInclude]] = {}
-    include_order: list[str] = []
+    include_order_seen: dict[str, None] = {}
     for entry in entries:
         arch_value = dict(entry.matrix_combo).get("arch")
         entry_subdirs = (map_arch_to_subdir(arch_value),) if arch_value else DEFAULT_SUBDIRS
@@ -1152,8 +1160,7 @@ def render_standalone_pixi_toml(
                 subdirs.append(subdir)
                 includes_by_subdir[subdir] = {}
             for inc in entry.includes:
-                if inc.include not in include_order:
-                    include_order.append(inc.include)
+                include_order_seen[inc.include] = None
                 existing = includes_by_subdir[subdir].get(inc.include)
                 if existing is None:
                     includes_by_subdir[subdir][inc.include] = inc
@@ -1163,17 +1170,28 @@ def render_standalone_pixi_toml(
                         conda=existing.conda | inc.conda,
                         pypi=existing.pypi | inc.pypi,
                     )
+    include_order = list(include_order_seen)
 
     if not subdirs:
         subdirs = list(DEFAULT_SUBDIRS)
         for subdir in subdirs:
             includes_by_subdir[subdir] = {}
 
-    platforms: list[PlatformSpec] = []
-    for subdir in subdirs:
-        all_subdir_conda = frozenset().union(*(inc.conda for inc in includes_by_subdir[subdir].values()))
-        glibc_value = infer_glibc_version(all_subdir_conda)
-        platforms.append(PlatformSpec(subdir=subdir, cuda=cuda_value, glibc=glibc_value))
+    merged_conda_by_subdir = {
+        subdir: frozenset().union(*(inc.conda for inc in includes_by_subdir[subdir].values())) for subdir in subdirs
+    }
+    merged_pypi_by_subdir = {
+        subdir: frozenset().union(*(inc.pypi for inc in includes_by_subdir[subdir].values())) for subdir in subdirs
+    }
+
+    platforms = [
+        PlatformSpec(
+            subdir=subdir,
+            cuda=cuda_value,
+            glibc=infer_glibc_version(merged_conda_by_subdir[subdir], subdir=subdir),
+        )
+        for subdir in subdirs
+    ]
     platform_names = _assign_platform_names(platforms)
 
     per_include_payloads: list[tuple[str, FeaturePayload]] = []
@@ -1196,12 +1214,6 @@ def render_standalone_pixi_toml(
             has_pypi = True
         per_include_payloads.append((inc_name, payload))
 
-    merged_conda_by_subdir = {
-        subdir: frozenset().union(*(inc.conda for inc in includes_by_subdir[subdir].values())) for subdir in subdirs
-    }
-    merged_pypi_by_subdir = {
-        subdir: frozenset().union(*(inc.pypi for inc in includes_by_subdir[subdir].values())) for subdir in subdirs
-    }
     merged_payload = _build_feature_payload(subdirs, merged_conda_by_subdir, merged_pypi_by_subdir)
     merged_layers = _split_payload_into_layers(merged_payload)
 

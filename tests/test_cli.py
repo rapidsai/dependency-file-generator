@@ -164,7 +164,6 @@ def test_validate_args():
         ]
     )
 
-    # Valid, with --output pixi and prepended channels
     validate_args(
         [
             "--output",
