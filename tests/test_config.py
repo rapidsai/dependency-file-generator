@@ -14,12 +14,13 @@ from rapids_dependency_file_generator import _config, _constants
         ("none", set()),
         (["none"], set()),
         (
-            ["pyproject", "requirements", "constraints", "conda"],
+            ["pyproject", "requirements", "constraints", "conda", "pixi"],
             {
                 _config.Output.PYPROJECT,
                 _config.Output.REQUIREMENTS,
                 _config.Output.CONSTRAINTS,
                 _config.Output.CONDA,
+                _config.Output.PIXI,
             },
         ),
         ("invalid", ValueError),
@@ -89,11 +90,12 @@ def test_parse_extras(input, output):
                 requirements_dir=Path(_constants.default_requirements_dir),
                 conda_dir=Path(_constants.default_conda_dir),
                 pyproject_dir=Path(_constants.default_pyproject_dir),
+                pixi_dir=Path(_constants.default_pixi_dir),
             ),
         ),
         (
             {
-                "output": ["conda", "pyproject"],
+                "output": ["conda", "pyproject", "pixi"],
                 "extras": {
                     "table": "build-system",
                     "key": "requires",
@@ -106,9 +108,10 @@ def test_parse_extras(input, output):
                 "requirements_dir": "python_requirements",
                 "conda_dir": "conda_recipe",
                 "pyproject_dir": "python_pyproject",
+                "pixi_dir": "pixi_workspace",
             },
             _config.File(
-                output={_config.Output.CONDA, _config.Output.PYPROJECT},
+                output={_config.Output.CONDA, _config.Output.PYPROJECT, _config.Output.PIXI},
                 extras=_config.FileExtras(table="build-system", key="requires"),
                 includes=["py_build", "py_run"],
                 matrix={
@@ -118,6 +121,7 @@ def test_parse_extras(input, output):
                 requirements_dir=Path("python_requirements"),
                 conda_dir=Path("conda_recipe"),
                 pyproject_dir=Path("python_pyproject"),
+                pixi_dir=Path("pixi_workspace"),
             ),
         ),
     ],

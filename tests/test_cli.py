@@ -164,6 +164,22 @@ def test_validate_args():
         ]
     )
 
+    # Valid, with --output pixi and prepended channels
+    validate_args(
+        [
+            "--output",
+            "pixi",
+            "--matrix",
+            "cuda=13.4;arch=x86_64",
+            "--file-key",
+            "all",
+            "--file-key",
+            "test_python",
+            "--prepend-channel",
+            "/tmp/local-channel",
+        ]
+    )
+
     # Valid, with 3 files
     validate_args(
         [
