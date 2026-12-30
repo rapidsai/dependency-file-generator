@@ -39,8 +39,8 @@ def test_validate_args():
     with pytest.raises(Exception):
         validate_args(["--output", "conda", "--matrix", "cuda=11.5;arch=x86_64"])
 
-    # Prepending channels with an output type that is not conda
-    with pytest.raises(Exception):
+    # Prepending channels with an output type that is not conda or pixi
+    with pytest.raises(ValueError, match=r"--prepend-channel is only valid with --output conda or --output pixi"):
         validate_args(
             [
                 "--output",
@@ -161,6 +161,21 @@ def test_validate_args():
             "all",
             "--file-key",
             "test_python",
+        ]
+    )
+
+    validate_args(
+        [
+            "--output",
+            "pixi",
+            "--matrix",
+            "cuda=13.4;arch=x86_64",
+            "--file-key",
+            "all",
+            "--file-key",
+            "test_python",
+            "--prepend-channel",
+            "/tmp/local-channel",
         ]
     )
 

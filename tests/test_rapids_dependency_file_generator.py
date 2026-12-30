@@ -226,6 +226,34 @@ def test_make_dependency_files_conda_to_stdout_with_multiple_file_keys_works(cap
     ]
 
 
+def test_make_dependency_files_pixi_to_stdout_with_multiple_file_keys_works(capsys):
+    current_dir = pathlib.Path(__file__).parent
+    make_dependency_files(
+        parsed_config=_config.load_config_from_file(current_dir / "examples" / "overlapping-deps" / "dependencies.yaml"),
+        file_keys=["test_with_sklearn", "test_deps", "even_more_test_deps"],
+        output={_config.Output.PIXI},
+        matrix={"py": ["4.7"]},
+        prepend_channels=[],
+        to_stdout=True,
+    )
+    captured_stdout = capsys.readouterr().out
+    doc = tomlkit.loads(captured_stdout)
+
+    assert doc["workspace"]["channels"] == ["rapidsai", "conda-forge"]
+    assert doc["workspace"]["platforms"] == ["linux-64", "linux-aarch64"]
+    assert doc["workspace"]["conda-pypi-map"] == {"rapidsai": {"same-name-heuristic": True}}
+    assert doc["dependencies"] == {
+        "matplotlib-base": "*",
+        "pandas": "<3.0",
+        "pip": "*",
+        "scikit-learn": ">=1.5",
+    }
+    assert doc["pypi-dependencies"] == {
+        "folium": "*",
+        "numpy": ">=2.0",
+    }
+
+
 def test_should_use_specific_entry():
     # no match
     matrix_combo = {"cuda": "11.5", "arch": "x86_64"}

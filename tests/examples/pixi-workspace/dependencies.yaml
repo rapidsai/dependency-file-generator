@@ -1,0 +1,94 @@
+files:
+  all:
+    output: pixi
+    pixi_dir: output/actual
+    matrix:
+      cuda: ["12.9", "13.4"]
+      arch: [x86_64, aarch64]
+      py: ["3.13", null]
+    includes:
+      - build
+      - cuda_version
+      - py_version
+      - docs
+      - runtime
+      - runtime_extra
+  checks:
+    output: pixi
+    pixi_dir: output/actual
+    includes:
+      - develop
+channels:
+  - rapidsai-nightly
+  - rapidsai
+  - conda-forge
+dependencies:
+  build:
+    common:
+      - output_types: conda
+        packages:
+          - cmake>=4.3,<4.5
+          - ninja
+    specific:
+      - output_types: conda
+        matrices:
+          - matrix:
+              arch: x86_64
+            packages:
+              - gcc_linux-64=14.*
+              - sysroot_linux-64==2.28
+          - matrix:
+              arch: aarch64
+            packages:
+              - gcc_linux-aarch64=14.*
+              - sysroot_linux-aarch64==2.28
+  cuda_version:
+    specific:
+      - output_types: conda
+        matrices:
+          - matrix:
+              cuda: "12.9"
+            packages:
+              - cuda-version=12.9
+          - matrix:
+              cuda: "13.4"
+            packages:
+              - cuda-version=13.4
+  py_version:
+    specific:
+      - output_types: conda
+        matrices:
+          - matrix:
+              py: "3.13"
+            packages:
+              - python=3.13
+          - matrix:
+            packages:
+              - python>=3.12
+  docs:
+    common:
+      - output_types: conda
+        packages:
+          - sphinx>=8.1.0
+          - pip:
+              - nvidia-sphinx-theme
+  runtime:
+    common:
+      - output_types: conda
+        packages:
+          - numpy>=2.0,<3.0
+      - output_types: pixi
+        packages:
+          - numpy==2.0.*
+          - pixi-only-tool
+  runtime_extra:
+    common:
+      - output_types: conda
+        packages:
+          - libcudf==27.2.*,>=0.0.0a0
+          - libxgboost=*=cuda*
+  develop:
+    common:
+      - output_types: conda
+        packages:
+          - pre-commit

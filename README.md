@@ -1,6 +1,6 @@
 # rapids-dependency-file-generator
 
-`rapids-dependency-file-generator` is a Python CLI tool that generates conda environment, requirements, and constraints files, and updates `pyproject.toml` and Rattler `recipe.yaml` files from a single YAML file, typically named `dependencies.yaml`.
+`rapids-dependency-file-generator` is a Python CLI tool that generates conda environment, Pixi (`pixi.toml`), requirements, and constraints files, and updates `pyproject.toml` and Rattler `recipe.yaml` files from a single YAML file, typically named `dependencies.yaml`.
 
 When installed, it makes the `rapids-dependency-file-generator` CLI command available which is responsible for parsing a `dependencies.yaml` configuration file and generating the appropriate conda `environment.yaml` and `requirements.txt` dependency files.
 
@@ -40,8 +40,9 @@ Here is an example of what the `files` key might look like:
 ```yaml
 files:
   all: # used as the prefix for the generated dependency file names for conda or requirements files (has no effect on pyproject.toml files)
-    output: [conda, requirements, constraints] # which dependency file types to generate. required, can be "conda", "requirements", "constraints", "pyproject", "conda-recipe-v1", "none" or a list of non-"none" values
+    output: [conda, requirements, constraints] # which dependency file types to generate. required, can be "conda", "pixi", "requirements", "constraints", "pyproject", "conda-recipe-v1", "none" or a list of non-"none" values
     conda_dir: conda/environments # where to put conda environment.yaml files. optional, defaults to "conda/environments"
+    pixi_dir: . # where to put pixi.toml files. optional, defaults to "." (the directory containing dependencies.yaml)
     requirements_dir: python/cudf # where to put requirements.txt files. optional, but recommended. defaults to "python"
     constraints_dir: python/cudf # where to put constraints.txt files. optional, but recommended. defaults to "python"
     pyproject_dir: python/cudf # where to put pyproject.toml files. optional, but recommended. defaults to "python"
@@ -168,6 +169,44 @@ sets of `extras` fields. Recipe outputs allow at most one matrix combination.
 When writing a recipe to stdout, only one file key can be selected. `--clean`
 leaves `recipe.yaml` files in place. Repeated generation preserves prior edits
 and produces the same result.
+
+#### Pixi manifests (`pixi`)
+
+Use `output: pixi` (or `--output pixi` on the CLI) to generate `pixi.toml`
+manifests requiring Pixi `>=0.87.0` with `channel-priority = "strict"`.
+
+- **Output directory (`pixi_dir`):** Optional directory path relative to
+  `dependencies.yaml` where `pixi.toml` is written (defaults to `"."`). All
+  file keys with `output: pixi` that resolve to the same `pixi_dir` are
+  aggregated into a single workspace `pixi.toml`.
+- **Additive `output_types` inheritance:** Entries tagged with `conda` **or**
+  `pixi` in `dependencies.<group>` are included in Pixi output, routing `pip:`
+  lists to `pypi-dependencies` and automatically emitting
+  `[workspace.conda-pypi-map]` (`same-name-heuristic = true`) for every channel
+  other than `conda-forge` whenever `pypi-dependencies` are present. Use
+  `output_types: pixi` for Pixi-only entries.
+- **Platforms, features, and environments:**
+  - `arch` values `x86_64` and `aarch64` map to `linux-64` and `linux-aarch64`
+    (when `arch` is omitted, both are included by default).
+  - When `cuda` is in the matrix or `glibc` is inferred from pinned
+    `sysroot_linux-*` specs, named inline platform tables (e.g.
+    `{name = "linux-64-cuda134", subdir = "linux-64", cuda = "13.4", glibc = "2.28"}`)
+    are emitted so CPU-only runners can lock CUDA environments.
+  - In workspace mode, each `(file_key, non-arch matrix)` combination becomes a
+    sanitized lowercase `[environments]` entry (`_` replaced by `-`, dots
+    stripped from values) with scoped `platforms = [...]` and
+    `no-default-feature = true`. Each `include` maps to `[feature.<name>]`,
+    placing `arch`-specific dependencies under `.target.<subdir>`, suffixing
+    non-`arch` variants deterministically, and placing intra-include duplicate
+    constraints in overflow features (`<feature>-2`, etc.).
+  - In CLI stdout mode (`--file-key ... --output pixi --matrix ...`), a
+    standalone single-environment `pixi.toml` is emitted with flat
+    `[dependencies]` / `[pypi-dependencies]` when package names are unique, or
+    `[feature.<group>]` tables + `[environments].default` when duplicate
+    constraints exist for the same package name.
+- **`--clean` behavior:** `pixi.toml` is generated from scratch on every run
+  with the standard generation header. `--clean` deletes `pixi.toml` files
+  containing that header and leaves hand-authored `pixi.toml` files untouched.
 
 ### `channels` Key
 
@@ -394,7 +433,8 @@ rapids-dependency-file-generator \
 ```
 
 The `--prepend-channel` argument accepts additional channels to use, like `rapids-dependency-file-generator --prepend-channel my_channel --prepend-channel my_other_channel`.
-If both `--output` and `--prepend-channel` are provided, the output format must be conda.
+If both `--output` and `--prepend-channel` are provided, the output format must be `conda` or `pixi`.
+For `--output pixi`, local filesystem channel paths are normalized to `file://` URLs.
 Prepending channels can be useful for adding local channels with packages to be tested in CI workflows.
 
 Running `rapids-dependency-file-generator -h` will show the most up-to-date CLI arguments.
