@@ -978,4 +978,3 @@ def test_make_dependency_files_pixi_stdout_with_output_none(
     doc = tomlkit.loads(capsys.readouterr().out)
     assert doc["workspace"]["platforms"] == ["linux-64"]
     assert doc["dependencies"] == {"pre-commit": "*"}
-
